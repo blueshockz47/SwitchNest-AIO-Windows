@@ -172,3 +172,11 @@ Original SwitchNest AIO source code is licensed under the [MIT License](LICENSE)
 **Licenses:** This acknowledgment is not a substitute for required third-party copyright notices or license texts. These must be reviewed and included with any redistributed dependencies or binaries before the beta release.
 
 *SwitchNest AIO is an independent community project and is not affiliated with or endorsed by Nintendo.*
+
+## ☕ Support My Work
+
+Enjoying this project? If you would like to support my continued development, hardware testing and build infrastructure, consider buying me a coffee.
+
+[![Buy me a coffee on Ko-fi](https://img.shields.io/badge/Ko--fi-Buy%20me%20a%20coffee-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/blueshockz47)
+
+Contributions are entirely optional. This project remains free. Thank you for your support!
