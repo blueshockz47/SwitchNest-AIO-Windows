@@ -1,6 +1,7 @@
 """SwitchNest Windows homebrew catalog, conservative GitHub release downloads.
 Based on the Linux SwitchNest v8 catalog approach. No unreviewed automatic installs.
 """
+import base64
 import ftplib
 import hashlib
 import json
@@ -19,6 +20,8 @@ import urllib.parse
 import webbrowser
 import homebrew_discovery
 import homebrew_asset_cache
+import homebrew_artwork
+from homebrew_catalog_order import FIRST_PARTY, PUBLISHED_SWITCHNEST, group_cards
 import time
 import switch_ftp_discovery
 
@@ -63,6 +66,7 @@ CATEGORIES=['All','Tools','Games','Streaming','Emulation','Fun','Media','Other']
 # Distinct, high-contrast category identities shared by headings and cards.
 CATEGORY_STYLE = {
     'All': ('◈', '#72d6f4'),
+    'SwitchNest': ('★', '#59ded2'),
     'Tools': ('🛠️', '#e5ad62'),
     'Games': ('🎮', '#79d69c'),
     'Streaming': ('📡', '#77baf5'),
@@ -166,6 +170,9 @@ class HomebrewPanel(ttk.Frame):
         self.ftp_panel=ftp_panel;self.palette=palette;self.gateway_var=gateway
         self.events=queue.Queue();self.busy=False;self.selected=None;self.assets=[]
         self.community=[];self.release_states={};self.discovery_rows=[];self.known_versions={}
+        self._icon_targets={};self._icon_images={};self._embedded=set()
+        self._icon_pending=set();self._icon_attempted=set();self._icon_job=None
+        self._icon_placeholder=tk.PhotoImage(master=self,width=homebrew_artwork.SIZE,height=homebrew_artwork.SIZE)
         self.release_cache_entries=homebrew_asset_cache.load()
         self.asset_cache={repo:list(item['assets']) for repo,item in self.release_cache_entries.items()}
         self.pending_asset_checks=set();self.release_menus={}
@@ -230,7 +237,10 @@ class HomebrewPanel(ttk.Frame):
         canvas=tk.Canvas(area,bg=palette['bg'],highlightthickness=0)
         self.catalog_canvas=canvas
         scroll=ttk.Scrollbar(area,orient='vertical',command=canvas.yview)
-        canvas.configure(yscrollcommand=scroll.set)
+        def on_scroll(first,last):
+            scroll.set(first,last)
+            self.schedule_artwork()
+        canvas.configure(yscrollcommand=on_scroll)
         scroll.pack(side='right',fill='y');canvas.pack(side='left',fill='both',expand=True)
         self.cards=tk.Frame(canvas,bg=palette['bg'])
         canvas.bind('<Button-3>',lambda event:self.background_menu(event))
@@ -352,6 +362,7 @@ class HomebrewPanel(ttk.Frame):
         threading.Thread(target=worker,daemon=True).start()
 
     def on_homebrew_open(self):
+        self.schedule_artwork()
         if self.daily_check_started and time.time()-self.last_auto_check<homebrew_discovery.CACHE_SECONDS:return
         self.daily_check_started=True
         self.last_auto_check=time.time()
@@ -468,7 +479,8 @@ class HomebrewPanel(ttk.Frame):
             return
         self._last_render_key=render_key
         for child in self.cards.winfo_children():child.destroy()
-        curated=[(n,c,r,False) for n,c,r in CATALOG]
+        self._icon_targets.clear()
+        curated=[(n,c,r,False) for n,c,r in (*PUBLISHED_SWITCHNEST,*CATALOG)]
         seen={r.casefold() for _,_,r,_ in curated if r}
         community=[]
         for item in self.community:
@@ -476,11 +488,7 @@ class HomebrewPanel(ttk.Frame):
             if not repo or repo.casefold() in seen:continue
             seen.add(repo.casefold())
             community.append((item.get('name',repo)[:100],item.get('category','Other'),repo,True))
-        matches=[item for item in curated+community if (category=='All' or item[1]==category) and q in (' '.join(item[:3])).casefold()]
-        order=['Emulation','Games','Tools','Streaming','Media','Fun','Other']
-        matches.sort(key=lambda x:(order.index(x[1]) if x[1] in order else len(order),x[0].casefold()))
-        groups={}
-        for item in matches:groups.setdefault(item[1],[]).append(item)
+        groups=group_cards(curated+community,category,q)
         row=0
         for kind,items in groups.items():
             title=tk.Label(self.cards,text=f"{CATEGORY_STYLE.get(kind, CATEGORY_STYLE['Other'])[0]}  {kind}  ·  {len(items)} apps",font=('Segoe UI Emoji',11,'bold'),
@@ -492,8 +500,17 @@ class HomebrewPanel(ttk.Frame):
                 category_icon, category_color = CATEGORY_STYLE.get(cat, CATEGORY_STYLE['Other'])
                 card=tk.Frame(self.cards,bg=self.palette['panel'],highlightbackground=category_color,highlightthickness=1)
                 card.grid(row=row+i//5,column=i%5,sticky='nsew',padx=4,pady=3)
-                tk.Label(card,text=name,font=('Segoe UI',11,'bold'),bg=self.palette['panel'],fg=self.palette['fg'],anchor='w',
-                         wraplength=190,justify='left').pack(fill='x',padx=10,pady=(0,5))
+                heading=tk.Frame(card,bg=self.palette['panel'])
+                heading.pack(fill='x',padx=9,pady=(7,5))
+                key=repo.casefold()
+                image=self._icon_images.get(key)
+                logo=tk.Label(heading,image=image or self._icon_placeholder,
+                              text='' if image else category_icon,compound='center',
+                              font=('Segoe UI Emoji',15),bg=self.palette['panel2'],fg=category_color)
+                logo.pack(side='left',padx=(0,8))
+                if key:self._icon_targets[key]=(repo,card,logo)
+                tk.Label(heading,text=name,font=('Segoe UI',11,'bold'),bg=self.palette['panel'],fg=self.palette['fg'],
+                         anchor='w',wraplength=145,justify='left').pack(side='left',fill='x',expand=True)
                 state=self.release_states.get(repo, 'Release Not Checked' if repo else 'Manual Instructions')
                 if state.startswith('NRO Available'):
                     status_label,status_color='● NRO available','#45c98b'
@@ -505,18 +522,59 @@ class HomebrewPanel(ttk.Frame):
                     status_label,status_color=state,self.palette['muted']
                 tk.Label(card,text=status_label,font=('Segoe UI',9,'bold'),bg=self.palette['panel'],
                          fg=status_color,anchor='w').pack(fill='x',padx=10)
-                source_label=('Community · unverified' if unverified else 'GitHub project' if repo else 'Manual instructions')
+                source_label=('SwitchNest · official repo' if key in FIRST_PARTY else 'Community · unverified' if unverified else 'GitHub project' if repo else 'Manual instructions')
                 tk.Label(card,text=source_label,font=('Segoe UI',9),bg=self.palette['panel'],
                          fg=self.palette['muted'],anchor='w').pack(fill='x',padx=10,pady=(3,9))
                 # Entire card is the interaction target; no duplicate action button.
-                for widget in (card,*card.winfo_children()):
+                for widget in (card,*card.winfo_children(),*heading.winfo_children()):
                     self._bind_catalog_wheel(widget)
                     widget.bind('<Button-3>',lambda event,x=(name,cat,repo):self.context_menu(event,x))
                     widget.bind('<Button-1>',lambda event,x=(name,cat,repo):self.select(x))
                     widget.bind('<Double-Button-1>',lambda event,x=(name,cat,repo):self.open_card_releases(x))
             row+=(len(items)+4)//5
         for i in range(5):self.cards.columnconfigure(i,weight=1,uniform='cards')
-        self.catalog_count.set(f'{len(matches)} projects · {len(community)} community additions · verified NROs only')
+        self.catalog_count.set(f'{sum(map(len,groups.values()))} projects · {len(community)} community additions · verified NROs only')
+        self.schedule_artwork()
+
+    def schedule_artwork(self):
+        if self._icon_job is None:
+            self._icon_job=self.after_idle(self.load_visible_artwork)
+
+    def load_visible_artwork(self):
+        self._icon_job=None
+        canvas=self.catalog_canvas
+        if not canvas.winfo_viewable():
+            return
+        top=canvas.canvasy(0);bottom=canvas.canvasy(canvas.winfo_height())
+        for key,(repo,card,_) in self._icon_targets.items():
+            if len(self._icon_pending)>=3 or len(self._icon_attempted)>=64:
+                break
+            if key in self._icon_attempted or key in self._icon_images:
+                continue
+            if card.winfo_y()>bottom+32 or card.winfo_y()+card.winfo_height()<top-32:
+                continue
+            self._icon_attempted.add(key);self._icon_pending.add(key)
+            def worker(r=repo,k=key):
+                data=None
+                try:
+                    data=homebrew_artwork.fetch_icon(r)
+                finally:
+                    self.events.put(('artwork',k,data,False))
+            threading.Thread(target=worker,daemon=True).start()
+
+    def apply_artwork(self,key,data,embedded):
+        self._icon_pending.discard(key)
+        if data and (embedded or key not in self._embedded):
+            try:
+                image=tk.PhotoImage(master=self,data=base64.b64encode(data).decode('ascii'),format='png')
+            except tk.TclError:
+                image=None
+            if image:
+                self._icon_images[key]=image
+                if embedded:self._embedded.add(key)
+                if key in self._icon_targets:
+                    self._icon_targets[key][2].configure(image=image,text='')
+        self.schedule_artwork()
 
     def open_card_releases(self,item):
         self.select(item)
@@ -674,6 +732,10 @@ class HomebrewPanel(ttk.Frame):
         self.transfer_banner.pack(fill='x',pady=(5,8),before=self.catalog_area)
         def work():
             path=verified_download(asset,folder,lambda n,t:self.events.put(('progress',n*100/t)))
+            if Path(path).suffix.casefold()=='.nro':
+                icon=homebrew_artwork.from_nro(path)
+                if icon:
+                    self.events.put(('artwork',asset['repo'].casefold(),icon,True))
             return ('downloaded',str(path),install)
         self.start_job(work)
     def finish_check(self):
@@ -689,6 +751,9 @@ class HomebrewPanel(ttk.Frame):
             for _ in range(12):
                 event=self.events.get_nowait()
                 kind,data=event[:2]
+                if kind=='artwork':
+                    self.apply_artwork(data,event[2],event[3])
+                    continue
                 if kind=='open_cache':
                     if data and not data.get('stale'):
                         self.show_discovery(data)

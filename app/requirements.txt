@@ -3,3 +3,5 @@ pydivert>=4.0.1,<5
 tkinterdnd2>=0.4.2,<1
 winrt-Windows.Networking.NetworkOperators>=4!10.0.28000.2705,<5!0; sys_platform == "win32"
 winrt-Windows.Networking.Connectivity>=4!10.0.28000.2705,<5!0; sys_platform == "win32"
+
+Pillow>=12,<14

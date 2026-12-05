@@ -46,3 +46,16 @@ The loopback fixture runs only on localhost. Then run the included
 runtime together. For a first console check, use a disposable folder,
 transfer one large file in each direction, confirm matching SHA-256 values,
 and check cancellation and a resumed download after reconnecting.
+
+## Homebrew catalog update
+
+The Homebrew page displays original project artwork where available, with
+category placeholders when artwork is missing. Thumbnails load in the
+background for visible cards and are cached locally. Known icons are read
+from pinned upstream paths; other cards can use conventional icon files in
+their own GitHub repository. A verified NRO you download in the app can also
+supply its own embedded icon.
+
+**All** puts published SwitchNest apps first: NS2xSNES9x, NS2xUSBDirect,
+and NS2xZilla. They also appear in their normal categories. Neither
+artwork nor a catalog listing verifies a package or changes install checks.
